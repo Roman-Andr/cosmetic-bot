@@ -36,6 +36,7 @@ def test_buyer_lookup_exposes_only_sale_safe_customer_details() -> None:
         "current_balance": Decimal("42.50"),
         "cashback_percent": Decimal("5.00"),
         "cashback_source": CashbackSource.TIER,
+        "cashback_campaign_title": None,
     }
 
 

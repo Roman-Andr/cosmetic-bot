@@ -82,6 +82,14 @@ class BonusExpirationResponse(BaseModel):
     valid_until: date
 
 
+class CashbackPromotionResponse(BaseModel):
+    """A running campaign that raises cashback to at least ``percent`` until ``valid_until``."""
+
+    title: str
+    percent: Decimal
+    valid_until: date
+
+
 class ProfileResponse(BaseModel):
     """Loyalty profile returned to the Mini App."""
 
@@ -96,6 +104,7 @@ class ProfileResponse(BaseModel):
     birthday_cashback_active: bool
     birthday_cashback_percent: Decimal
     birthday_cashback_window_days: int
+    cashback_promotion: CashbackPromotionResponse | None = None
     bonus_lifetime_months: int
     next_expiration: BonusExpirationResponse | None
     is_owner: bool

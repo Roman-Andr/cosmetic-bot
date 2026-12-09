@@ -39,6 +39,7 @@ class BuyerLookupResponse(BaseModel):
     current_balance: Decimal
     cashback_percent: Decimal
     cashback_source: CashbackSource
+    cashback_campaign_title: str | None = None
 
 
 class PurchasePreviewResponse(BaseModel):
@@ -53,6 +54,7 @@ class PurchasePreviewResponse(BaseModel):
     cashback_accrued: Decimal
     cashback_percent: Decimal
     cashback_source: CashbackSource
+    cashback_campaign_title: str | None = None
 
 
 class PurchaseRecordRequest(PurchasePreviewRequest):
@@ -70,6 +72,7 @@ class PurchaseRecordResponse(BaseModel):
     cashback_accrued: Decimal
     cashback_percent: Decimal
     cashback_source: CashbackSource
+    cashback_campaign_title: str | None = None
     balance_after: Decimal
 
 
@@ -156,6 +159,10 @@ class CampaignCreateRequest(BaseModel):
     photo_file_id: str | None = Field(default=None, min_length=1, max_length=255)
     bonus_amount: Decimal = Field(ge=0, le=1000, max_digits=10, decimal_places=2)
     bonus_valid_until: date | None = None
+    cashback_percent: Decimal | None = Field(
+        default=None, gt=0, le=100, max_digits=5, decimal_places=2
+    )
+    cashback_valid_until: date | None = None
     starts_at: datetime
 
     @field_validator("title", "message_text")
@@ -197,6 +204,10 @@ class CampaignResponse(BaseModel):
     has_photo: bool
     bonus_amount: Decimal
     bonus_valid_until: date | None
+    cashback_percent: Decimal | None
+    cashback_valid_until: date | None
+    cashback_stopped_at: datetime | None
+    cashback_running: bool
     starts_at: datetime
     status: CampaignStatus
     recipients_count: int | None
