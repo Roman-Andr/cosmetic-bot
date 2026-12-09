@@ -111,6 +111,15 @@ export function useCancelCampaignMutation() {
   });
 }
 
+export function useStopCampaignCashbackMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (campaignId: string) =>
+      api.post<Campaign>(`/admin/campaigns/${campaignId}/stop-cashback`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: adminKeys.campaigns }),
+  });
+}
+
 export function useUploadCampaignPhotoMutation() {
   return useMutation({
     mutationFn: (imageBase64: string) =>

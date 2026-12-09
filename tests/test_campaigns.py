@@ -29,9 +29,12 @@ from app.services.campaigns import (
     CampaignStateError,
     accepts_late_recipients,
     campaign_message,
+    cashback_is_running,
     decode_campaign_photo,
+    ensure_cashback_period_free,
     late_recipients_count,
     send_campaign_to_late_recipients,
+    stop_campaign_cashback,
     update_campaign,
     validate_campaign,
 )
@@ -433,4 +436,173 @@ async def test_expired_gift_campaign_cannot_be_sent_late() -> None:
         await send_late(session)
 
     assert session.added == []
+    assert session.rolled_back and not session.committed
+
+
+def cashback_draft(**changes: object) -> CampaignDraft:
+    values: dict[str, object] = {
+        "bonus_amount": Decimal("0"),
+        "bonus_valid_until": None,
+        "cashback_percent": Decimal("10.00"),
+        "cashback_valid_until": date(2026, 10, 31),
+    }
+    values.update(changes)
+    return draft(**values)
+
+
+def test_campaign_message_appends_cashback_terms_before_the_gift() -> None:
+    message = campaign_message(
+        "Декабрь",
+        Decimal("5"),
+        date(2026, 12, 20),
+        cashback_percent=Decimal("7.50"),
+        cashback_valid_until=date(2026, 12, 31),
+    )
+
+    assert message.startswith(
+        "Декабрь\n\n🔥 До 31.12.2026 включительно кешбэк 7.5% на все покупки.\n\n🎁 "
+    )
+
+
+def test_valid_cashback_campaign_is_accepted() -> None:
+    validate_campaign(cashback_draft(), NOW)
+    validate_campaign(cashback_draft(cashback_valid_until=date(2026, 10, 13)), NOW)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"cashback_valid_until": None}, "и процент, и последний день"),
+        ({"cashback_percent": None}, "и процент, и последний день"),
+        ({"cashback_percent": Decimal("0")}, "больше 0%"),
+        ({"cashback_percent": Decimal("100.01")}, "больше 0%"),
+        ({"cashback_valid_until": date(2026, 10, 12)}, "после её старта"),
+        (
+            {"starts_at": NOW + timedelta(days=5), "cashback_valid_until": date(2026, 10, 17)},
+            "после её старта",
+        ),
+    ],
+)
+def test_invalid_cashback_terms_are_rejected(changes: dict[str, object], message: str) -> None:
+    with pytest.raises(CampaignError, match=message):
+        validate_campaign(cashback_draft(**changes), NOW)
+
+
+def test_campaign_request_limits_the_cashback_percent() -> None:
+    base: dict[str, object] = {
+        "title": "Акция",
+        "message_text": "Текст",
+        "bonus_amount": Decimal("0"),
+        "starts_at": NOW,
+        "cashback_valid_until": date(2026, 10, 31),
+    }
+    assert CampaignCreateRequest(**base, cashback_percent=Decimal("10")).cashback_percent == 10  # type: ignore[arg-type]
+    for percent in (Decimal("0"), Decimal("100.5")):
+        with pytest.raises(ValidationError):
+            CampaignCreateRequest(**base, cashback_percent=percent)  # type: ignore[arg-type]
+
+
+class FakeScalars:
+    def __init__(self, items: list[PromotionCampaign]) -> None:
+        self.items = items
+
+    def all(self) -> list[PromotionCampaign]:
+        return self.items
+
+
+class OverlapSession(FakeSession):
+    def __init__(self, others: list[PromotionCampaign]) -> None:
+        super().__init__(None)
+        self.others = others
+
+    async def scalars(self, statement: object) -> FakeScalars:
+        self.statements.append(statement)
+        return FakeScalars(self.others)
+
+
+async def test_overlapping_cashback_periods_are_rejected() -> None:
+    running = scheduled_campaign(
+        title="Октябрь",
+        status=CampaignStatus.COMPLETED,
+        starts_at=NOW - timedelta(days=3),
+        cashback_percent=Decimal("10"),
+        cashback_valid_until=date(2026, 10, 20),
+    )
+    session = OverlapSession([running])
+
+    with pytest.raises(CampaignError, match="«Октябрь»"):
+        await ensure_cashback_period_free(session, cashback_draft())  # type: ignore[arg-type]
+
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect()))  # type: ignore[attr-defined]
+    assert "cashback_stopped_at IS NULL" in sql
+
+
+async def test_cashback_period_after_another_one_is_allowed() -> None:
+    later = scheduled_campaign(
+        starts_at=datetime(2026, 11, 1, 7, 0, tzinfo=UTC),
+        cashback_percent=Decimal("10"),
+        cashback_valid_until=date(2026, 11, 30),
+    )
+
+    await ensure_cashback_period_free(OverlapSession([later]), cashback_draft())  # type: ignore[arg-type]
+
+
+async def test_campaign_without_cashback_skips_the_overlap_query() -> None:
+    session = OverlapSession([])
+
+    await ensure_cashback_period_free(session, draft())  # type: ignore[arg-type]
+
+    assert session.statements == []
+
+
+def running_cashback(**changes: object) -> PromotionCampaign:
+    values: dict[str, object] = {
+        "status": CampaignStatus.COMPLETED,
+        "starts_at": NOW - timedelta(days=1),
+        "cashback_percent": Decimal("10"),
+        "cashback_valid_until": date(2026, 10, 13),
+    }
+    values.update(changes)
+    return scheduled_campaign(**values)
+
+
+def test_cashback_runs_only_while_launched_unstopped_and_within_its_last_day() -> None:
+    assert cashback_is_running(running_cashback(), NOW)
+    assert not cashback_is_running(running_cashback(), datetime(2026, 10, 13, 21, 0, tzinfo=UTC))
+    assert not cashback_is_running(running_cashback(cashback_stopped_at=NOW), NOW)
+    assert not cashback_is_running(running_cashback(status=CampaignStatus.SCHEDULED), NOW)
+    assert not cashback_is_running(
+        running_cashback(cashback_percent=None, cashback_valid_until=None), NOW
+    )
+
+
+async def test_stopping_cashback_records_the_moment_and_an_audit_event() -> None:
+    campaign = running_cashback()
+    session = FakeSession(campaign)
+
+    await stop_campaign_cashback(
+        session,  # type: ignore[arg-type]
+        campaign.id,
+        actor_telegram_id=42,
+        now=NOW,
+    )
+
+    assert campaign.cashback_stopped_at == NOW
+    assert session.committed
+    [audit] = session.added
+    assert isinstance(audit, AuditEvent)
+    assert audit.event_type == "promotion_campaign_cashback_stopped"
+
+
+async def test_cashback_that_is_not_running_cannot_be_stopped() -> None:
+    campaign = running_cashback(cashback_stopped_at=NOW - timedelta(hours=1))
+    session = FakeSession(campaign)
+
+    with pytest.raises(CampaignStateError):
+        await stop_campaign_cashback(
+            session,  # type: ignore[arg-type]
+            campaign.id,
+            actor_telegram_id=42,
+            now=NOW,
+        )
     assert session.rolled_back and not session.committed

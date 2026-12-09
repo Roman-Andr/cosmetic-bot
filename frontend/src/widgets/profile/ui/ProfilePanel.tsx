@@ -28,6 +28,11 @@ export function ProfilePanel({ profile, onNotice }: {
   const [showPurchases, setShowPurchases] = useState(false);
   const [showBirthday, setShowBirthday] = useState(false);
   const [showCode, setShowCode] = useState(false);
+  // A campaign only raises cashback; a higher tier keeps its own rate.
+  const promotionCashback = profile.cashback_promotion
+    && Number(profile.cashback_promotion.percent) > Number(profile.tier.cashback_percent)
+    ? profile.cashback_promotion
+    : null;
   const [showBalanceHistory, setShowBalanceHistory] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
   const latestTransactionId = useRef<string | null>(null);
@@ -84,7 +89,7 @@ export function ProfilePanel({ profile, onNotice }: {
       </button>
       <button type="button" className={ui("loyalty-tile", "cashback-tile")} onClick={() => setShowCode(true)}>
         <span className={ui("cashback-code-mark")} aria-hidden="true"><i /><i /><i /><span><Icon name="sparkle" size={22} /></span></span>
-        <span className={ui("cashback-copy")}><small>Ваш кешбэк</small><strong>{profile.tier.cashback_percent}%</strong><em>Получить код <Icon name="arrow" size={15} /></em></span>
+        <span className={ui("cashback-copy")}><small>{promotionCashback ? `По акции до ${formatCalendarDate(promotionCashback.valid_until, { withYear: false })}` : "Ваш кешбэк"}</small><strong>{promotionCashback ? promotionCashback.percent : profile.tier.cashback_percent}%</strong><em>Получить код <Icon name="arrow" size={15} /></em></span>
       </button>
       <button type="button" className={ui("program-tile")} onClick={() => setShowProgram(true)}>
         <span className={ui("program-copy")}><strong>Бонусная<br />программа</strong></span>

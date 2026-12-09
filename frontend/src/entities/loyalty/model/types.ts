@@ -1,6 +1,6 @@
 export type Gender = "male" | "female";
 export type AdminRole = "owner" | "sales";
-export type CashbackSource = "tier" | "birthday";
+export type CashbackSource = "tier" | "birthday" | "promotion";
 
 export interface Tier {
   id?: number;
@@ -21,10 +21,17 @@ export interface Profile {
   birthday_cashback_active: boolean;
   birthday_cashback_percent: string;
   birthday_cashback_window_days: number;
+  cashback_promotion: CashbackPromotion | null;
   bonus_lifetime_months: number;
   next_expiration: BonusExpiration | null;
   is_owner: boolean;
   admin_role: AdminRole | null;
+}
+
+export interface CashbackPromotion {
+  title: string;
+  percent: string;
+  valid_until: string;
 }
 
 export interface BonusExpiration {

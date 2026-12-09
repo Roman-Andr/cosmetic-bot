@@ -40,6 +40,7 @@ export interface BuyerLookup {
   current_balance: string;
   cashback_percent: string;
   cashback_source: CashbackSource;
+  cashback_campaign_title: string | null;
 }
 
 export interface SalePreview {
@@ -52,6 +53,7 @@ export interface SalePreview {
   cashback_accrued: string;
   cashback_percent: string;
   cashback_source: CashbackSource;
+  cashback_campaign_title: string | null;
 }
 
 export interface SaleRecord {
@@ -61,6 +63,7 @@ export interface SaleRecord {
   cashback_accrued: string;
   cashback_percent: string;
   cashback_source: CashbackSource;
+  cashback_campaign_title: string | null;
   balance_after: string;
 }
 
@@ -93,6 +96,8 @@ export interface CampaignInput {
   photo_file_id: string | null;
   bonus_amount: string;
   bonus_valid_until: string | null;
+  cashback_percent: string | null;
+  cashback_valid_until: string | null;
   starts_at: string;
 }
 
@@ -114,6 +119,10 @@ export interface Campaign {
   has_photo: boolean;
   bonus_amount: string;
   bonus_valid_until: string | null;
+  cashback_percent: string | null;
+  cashback_valid_until: string | null;
+  cashback_stopped_at: string | null;
+  cashback_running: boolean;
   starts_at: string;
   status: CampaignStatus;
   recipients_count: number | null;

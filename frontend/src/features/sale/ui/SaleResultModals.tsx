@@ -20,10 +20,14 @@ export function SaleConfirmation({
   onConfirm,
   recording,
 }: SaleConfirmationProps) {
-  const isBirthday = preview.cashback_source === "birthday";
+  const cashbackLabel = preview.cashback_source === "birthday"
+    ? "Кешбэк в дни рождения"
+    : preview.cashback_source === "promotion"
+      ? `Кешбэк по акции «${preview.cashback_campaign_title ?? ""}»`
+      : "Кешбэк по уровню";
   return <Modal title="Проверьте заказ" eyebrow="ПЕРЕД ПОДТВЕРЖДЕНИЕМ" onClose={onCancel}>
     <div className={ui("receipt-customer")}><span>{preview.customer_name.slice(0, 1).toUpperCase()}</span><div><strong>{preview.customer_name}</strong><small>{preview.customer_phone_masked} · баланс <Money value={preview.current_balance} /></small></div></div>
-    <dl className={ui("receipt-totals")}><div><dt>Сумма заказа</dt><dd><Money value={preview.total_amount} /></dd></div><div><dt>Спишется бонусов</dt><dd className={ui("negative")}><Money prefix="−" value={preview.bonus_redeemed} /></dd></div><div className={ui("receipt-total")}><dt>К оплате</dt><dd><Money value={preview.cash_paid} /></dd></div><div className={ui("receipt-cashback")}><dt>{isBirthday ? "Кешбэк в дни рождения" : "Кешбэк по уровню"} <small>{preview.cashback_percent}%</small></dt><dd><Money prefix="+" value={preview.cashback_accrued} /></dd></div></dl>
+    <dl className={ui("receipt-totals")}><div><dt>Сумма заказа</dt><dd><Money value={preview.total_amount} /></dd></div><div><dt>Спишется бонусов</dt><dd className={ui("negative")}><Money prefix="−" value={preview.bonus_redeemed} /></dd></div><div className={ui("receipt-total")}><dt>К оплате</dt><dd><Money value={preview.cash_paid} /></dd></div><div className={ui("receipt-cashback")}><dt>{cashbackLabel} <small>{preview.cashback_percent}%</small></dt><dd><Money prefix="+" value={preview.cashback_accrued} /></dd></div></dl>
     {products.length > 0 && <p className={ui("modal-product-summary")}><Icon name="bag" size={17} />{products.length === 1 ? products[0].title : `Выбрано товаров: ${products.length}`}</p>}
     <p className={ui("modal-warning")}>После подтверждения покупку нельзя изменить или отменить.</p>
     <div className={ui("split-actions")}><button className={ui("secondary-action")} type="button" onClick={onCancel}>Назад</button><button className={ui("primary-action")} disabled={recording} type="button" onClick={onConfirm}>{recording ? "Оформляем…" : "Подтвердить"}<Icon name="check" /></button></div>

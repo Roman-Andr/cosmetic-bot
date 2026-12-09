@@ -1,9 +1,12 @@
+import uuid
 from datetime import date
 from decimal import Decimal
 
 from app.models import CashbackSource
 from app.services.loyalty import (
     MAX_BONUS_SHARE,
+    CashbackPromotion,
+    EffectiveCashback,
     calculate_purchase_amounts,
     effective_cashback,
     is_birthday_cashback_active,
@@ -61,3 +64,54 @@ def test_birthday_cashback_overrides_the_active_tier_rate() -> None:
 
     assert rate.percent == Decimal("10.00")
     assert rate.source is CashbackSource.BIRTHDAY
+
+
+def promotion(percent: str) -> CashbackPromotion:
+    return CashbackPromotion(
+        campaign_id=uuid.uuid4(),
+        title="Декабрь",
+        percent=Decimal(percent),
+        valid_until=date(2026, 12, 31),
+    )
+
+
+def cashback_with(
+    promo: CashbackPromotion, *, tier: str = "3.00", birthday: bool = False
+) -> EffectiveCashback:
+    return effective_cashback(
+        tier_percent=Decimal(tier),
+        birth_date=date(1992, 12, 10) if birthday else date(1992, 6, 1),
+        purchase_date=date(2026, 12, 9),
+        birthday_cashback_percent=Decimal("10.00"),
+        birthday_cashback_window_days=3,
+        promotion=promo,
+    )
+
+
+def test_campaign_cashback_raises_a_lower_tier_rate() -> None:
+    promo = promotion("10.00")
+    rate = cashback_with(promo)
+
+    assert (rate.percent, rate.source, rate.campaign) == (
+        Decimal("10.00"),
+        CashbackSource.PROMOTION,
+        promo,
+    )
+
+
+def test_campaign_cashback_never_lowers_a_higher_tier_rate() -> None:
+    rate = cashback_with(promotion("5.00"), tier="7.00")
+
+    assert (rate.percent, rate.source, rate.campaign) == (
+        Decimal("7.00"),
+        CashbackSource.TIER,
+        None,
+    )
+
+
+def test_campaign_cashback_does_not_stack_with_birthday() -> None:
+    tie = cashback_with(promotion("10.00"), birthday=True)
+    assert (tie.percent, tie.source) == (Decimal("10.00"), CashbackSource.BIRTHDAY)
+
+    higher = cashback_with(promotion("12.50"), birthday=True)
+    assert (higher.percent, higher.source) == (Decimal("12.50"), CashbackSource.PROMOTION)

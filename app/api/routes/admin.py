@@ -60,14 +60,18 @@ from app.services.campaigns import (
     CampaignNotFoundError,
     CampaignStateError,
     audience_size,
-    campaign_message,
     cancel_campaign,
+    cashback_is_running,
     create_campaign,
     decode_campaign_photo,
+    draft_message,
     edited_campaign_draft,
+    ensure_cashback_period_free,
     late_recipients_count,
     list_campaigns,
     send_campaign_to_late_recipients,
+    stop_campaign_cashback,
+    stored_campaign_message,
     update_campaign,
     validate_campaign,
 )
@@ -165,6 +169,7 @@ async def preview_purchase(
         cashback_accrued=preview.accrued,
         cashback_percent=preview.cashback_percent,
         cashback_source=preview.cashback_source,
+        cashback_campaign_title=preview.cashback_campaign_title,
     )
 
 
@@ -191,6 +196,7 @@ async def lookup_purchase_customer(
         current_balance=buyer.current_balance,
         cashback_percent=buyer.cashback_percent,
         cashback_source=buyer.cashback_source,
+        cashback_campaign_title=buyer.cashback_campaign_title,
     )
 
 
@@ -237,6 +243,7 @@ async def record_purchase(
         cashback_accrued=result.accrued,
         cashback_percent=result.cashback_percent,
         cashback_source=result.cashback_source,
+        cashback_campaign_title=result.cashback_campaign_title,
         balance_after=result.balance_after,
     )
 
@@ -512,13 +519,15 @@ def campaign_response(campaign: PromotionCampaign, *, late_recipients: int = 0) 
     return CampaignResponse(
         id=campaign.id,
         title=campaign.title,
-        message_text=campaign_message(
-            campaign.message_text, campaign.bonus_amount, campaign.bonus_valid_until
-        ),
+        message_text=stored_campaign_message(campaign),
         owner_text=campaign.message_text,
         has_photo=campaign.photo_file_id is not None,
         bonus_amount=campaign.bonus_amount,
         bonus_valid_until=campaign.bonus_valid_until,
+        cashback_percent=campaign.cashback_percent,
+        cashback_valid_until=campaign.cashback_valid_until,
+        cashback_stopped_at=campaign.cashback_stopped_at,
+        cashback_running=cashback_is_running(campaign, datetime.now(UTC)),
         starts_at=campaign.starts_at,
         status=campaign.status,
         recipients_count=campaign.recipients_count,
@@ -537,6 +546,8 @@ def campaign_draft(payload: CampaignCreateRequest) -> CampaignDraft:
         photo_file_id=payload.photo_file_id,
         bonus_amount=payload.bonus_amount,
         bonus_valid_until=payload.bonus_valid_until,
+        cashback_percent=payload.cashback_percent,
+        cashback_valid_until=payload.cashback_valid_until,
         starts_at=payload.starts_at,
     )
 
@@ -556,19 +567,20 @@ async def get_campaigns(session: SessionDependency, _: OwnerDependency) -> Campa
     )
 
 
-async def campaign_preview(session: AsyncSession, draft: CampaignDraft) -> CampaignPreviewResponse:
+async def campaign_preview(
+    session: AsyncSession, draft: CampaignDraft, *, exclude_id: UUID | None = None
+) -> CampaignPreviewResponse:
     """Validate a draft and show the exact customer message before the irreversible launch."""
     try:
         validate_campaign(draft, datetime.now(UTC))
+        await ensure_cashback_period_free(session, draft, exclude_id=exclude_id)
     except CampaignError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
     recipients = await audience_size(session)
     return CampaignPreviewResponse(
-        message_text=campaign_message(
-            draft.message_text, draft.bonus_amount, draft.bonus_valid_until
-        ),
+        message_text=draft_message(draft),
         audience_size=recipients,
         total_bonus=money(draft.bonus_amount * recipients),
     )
@@ -600,7 +612,7 @@ async def preview_campaign_update(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except CampaignStateError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    return await campaign_preview(session, draft)
+    return await campaign_preview(session, draft, exclude_id=campaign_id)
 
 
 @router.post(
@@ -677,6 +689,27 @@ async def send_to_late_recipients(
     except CampaignStateError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return CampaignLateDeliveryResponse(recipients=recipients)
+
+
+@router.post("/campaigns/{campaign_id}/stop-cashback", response_model=CampaignResponse)
+async def stop_cashback(
+    campaign_id: UUID,
+    session: SessionDependency,
+    owner: OwnerDependency,
+) -> CampaignResponse:
+    """End a running campaign cashback early; past purchases keep what they accrued."""
+    now = datetime.now(UTC)
+    try:
+        campaign = await stop_campaign_cashback(
+            session, campaign_id, actor_telegram_id=owner.telegram_user_id, now=now
+        )
+    except CampaignNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CampaignError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return campaign_response(
+        campaign, late_recipients=await late_recipients_count(session, campaign, now)
+    )
 
 
 @router.post("/campaigns/{campaign_id}/cancel", response_model=CampaignResponse)
