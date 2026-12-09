@@ -151,11 +151,12 @@ async def sale_preview(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(product_ids=product_ids)
     await state.set_state(SaleStates.confirmation)
     product_text = ", ".join(product_titles) if product_titles else "не выбраны"
-    cashback_label = (
-        "кешбэк ко дню рождения"
-        if preview.cashback_source.value == "birthday"
-        else "уровень лояльности"
-    )
+    if preview.cashback_source.value == "birthday":
+        cashback_label = "кешбэк ко дню рождения"
+    elif preview.cashback_campaign_title is not None:
+        cashback_label = f"акция «{preview.cashback_campaign_title}»"
+    else:
+        cashback_label = "уровень лояльности"
     text = (
         "Проверьте продажу:\n\n"
         f"Клиент: {preview.customer_name}, {mask_phone(preview.customer_phone)}\n"
@@ -205,6 +206,8 @@ async def sale_confirm(callback: CallbackQuery, state: FSMContext) -> None:
         cashback_label = ""
         if result.cashback_source.value == "birthday":
             cashback_label = " по акции ко дню рождения"
+        elif result.cashback_campaign_title is not None:
+            cashback_label = f" по акции «{result.cashback_campaign_title}»"
         await callback.message.answer(
             "Продажа зафиксирована. "
             f"Списано: {result.redeemed}; начислено: {result.accrued}; "

@@ -22,6 +22,7 @@ from app.models import (
     BonusAllocation,
     BonusOperationType,
     BonusTransaction,
+    CampaignStatus,
     CashbackSource,
     Customer,
     LoyaltyAccount,
@@ -29,6 +30,7 @@ from app.models import (
     LoyaltyTierRule,
     NotificationOutbox,
     Product,
+    PromotionCampaign,
     Purchase,
     PurchaseItem,
 )
@@ -70,6 +72,7 @@ class PurchaseResult:
     cashback_percent: Decimal
     cashback_source: CashbackSource
     tier_minimum_turnover: Decimal
+    cashback_campaign_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,7 @@ class PurchasePreview:
     cashback_percent: Decimal
     cashback_source: CashbackSource
     tier_minimum_turnover: Decimal
+    cashback_campaign_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,7 @@ class BuyerLookup:
     cashback_percent: Decimal
     cashback_source: CashbackSource
     tier_minimum_turnover: Decimal
+    cashback_campaign_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -112,11 +117,22 @@ class PurchaseAmounts:
 
 
 @dataclass(frozen=True)
+class CashbackPromotion:
+    """A launched campaign that sets the minimum cashback percentage for a period."""
+
+    campaign_id: uuid.UUID
+    title: str
+    percent: Decimal
+    valid_until: date
+
+
+@dataclass(frozen=True)
 class EffectiveCashback:
     """Cashback rate selected for one confirmed purchase."""
 
     percent: Decimal
     source: CashbackSource
+    campaign: CashbackPromotion | None = None
 
 
 @dataclass(frozen=True)
@@ -196,18 +212,60 @@ def effective_cashback(
     purchase_date: date,
     birthday_cashback_percent: Decimal,
     birthday_cashback_window_days: int,
+    promotion: CashbackPromotion | None = None,
 ) -> EffectiveCashback:
-    """Apply the birthday promotion before the normal turnover-based tier."""
+    """Apply the birthday promotion over the tier, then a cashback campaign if it is higher.
+
+    Rates never stack. A campaign only sets a minimum: it is recorded as the source only
+    when it actually raised the customer's percentage.
+    """
+    best = EffectiveCashback(percent=tier_percent, source=CashbackSource.TIER)
     if is_birthday_cashback_active(
         birth_date,
         purchase_date,
         window_days=birthday_cashback_window_days,
     ):
-        return EffectiveCashback(
+        best = EffectiveCashback(
             percent=birthday_cashback_percent,
             source=CashbackSource.BIRTHDAY,
         )
-    return EffectiveCashback(percent=tier_percent, source=CashbackSource.TIER)
+    if promotion is not None and promotion.percent > best.percent:
+        best = EffectiveCashback(
+            percent=promotion.percent,
+            source=CashbackSource.PROMOTION,
+            campaign=promotion,
+        )
+    return best
+
+
+async def active_cashback_promotion(
+    session: AsyncSession, now: datetime
+) -> CashbackPromotion | None:
+    """The launched, not stopped cashback campaign whose last Minsk day has not passed."""
+    today = now.astimezone(MINSK_TIMEZONE).date()
+    campaign = await session.scalar(
+        select(PromotionCampaign)
+        .where(
+            PromotionCampaign.status == CampaignStatus.COMPLETED,
+            PromotionCampaign.cashback_percent.is_not(None),
+            PromotionCampaign.cashback_stopped_at.is_(None),
+            PromotionCampaign.cashback_valid_until >= today,
+        )
+        .order_by(PromotionCampaign.cashback_percent.desc(), PromotionCampaign.starts_at)
+        .limit(1)
+    )
+    if (
+        campaign is None
+        or campaign.cashback_percent is None
+        or campaign.cashback_valid_until is None
+    ):
+        return None
+    return CashbackPromotion(
+        campaign_id=campaign.id,
+        title=campaign.title,
+        percent=campaign.cashback_percent,
+        valid_until=campaign.cashback_valid_until,
+    )
 
 
 def add_months(value: date, months: int) -> date:
@@ -456,7 +514,7 @@ class LoyaltyService:
             customer = await session.get(Customer, account.customer_id)
             if customer is None:
                 raise LoyaltyError("Customer does not exist")
-            cashback = self._effective_cashback(tier, customer.birth_date, now)
+            cashback = await self._effective_cashback(session, tier, customer.birth_date, now)
             products = await self._selected_products(session, selected_products)
 
             # Expired lots must never be spent, even if the background sweep has not run yet.
@@ -487,6 +545,7 @@ class LoyaltyService:
                 cashback_source=cashback.source,
                 cashback_accrued=accrued,
                 tier_minimum_turnover=tier.minimum_turnover,
+                campaign_id=cashback.campaign.campaign_id if cashback.campaign else None,
             )
             session.add(purchase)
             await session.flush()
@@ -529,11 +588,11 @@ class LoyaltyService:
 
             customer_telegram_id = customer.telegram_user_id
 
-            promotion_text = (
-                f" по акции ко дню рождения ({cashback.percent}%)"
-                if cashback.source is CashbackSource.BIRTHDAY
-                else ""
-            )
+            promotion_text = ""
+            if cashback.source is CashbackSource.BIRTHDAY:
+                promotion_text = f" по акции ко дню рождения ({cashback.percent}%)"
+            elif cashback.campaign is not None:
+                promotion_text = f" по акции «{cashback.campaign.title}» ({cashback.percent}%)"
 
             validity_text = (
                 f" Начисленные бонусы действуют до "
@@ -567,6 +626,7 @@ class LoyaltyService:
             cashback_percent=cashback.percent,
             cashback_source=cashback.source,
             tier_minimum_turnover=tier.minimum_turnover,
+            cashback_campaign_title=cashback.campaign.title if cashback.campaign else None,
         )
 
     async def preview_purchase(
@@ -597,6 +657,7 @@ class LoyaltyService:
             cashback_percent=buyer.cashback_percent,
             cashback_source=buyer.cashback_source,
             tier_minimum_turnover=buyer.tier_minimum_turnover,
+            cashback_campaign_title=buyer.cashback_campaign_title,
         )
 
     async def lookup_buyer(
@@ -628,7 +689,7 @@ class LoyaltyService:
 
         customer, account = row
         tier = await self._current_tier(session, account.lifetime_turnover)
-        cashback = self._effective_cashback(tier, customer.birth_date, now)
+        cashback = await self._effective_cashback(session, tier, customer.birth_date, now)
         lots = await open_bonus_lots(session, account.id)
         return BuyerLookup(
             customer_name=customer.full_name,
@@ -638,6 +699,7 @@ class LoyaltyService:
             cashback_percent=cashback.percent,
             cashback_source=cashback.source,
             tier_minimum_turnover=tier.minimum_turnover,
+            cashback_campaign_title=cashback.campaign.title if cashback.campaign else None,
         )
 
     async def expire_account_bonuses(
@@ -661,8 +723,9 @@ class LoyaltyService:
             await session.rollback()
             raise
 
-    def _effective_cashback(
+    async def _effective_cashback(
         self,
+        session: AsyncSession,
         tier: LoyaltyTierRule,
         birth_date: date,
         now: datetime,
@@ -674,6 +737,7 @@ class LoyaltyService:
             purchase_date=now.astimezone(MINSK_TIMEZONE).date(),
             birthday_cashback_percent=self._settings.birthday_cashback_percent,
             birthday_cashback_window_days=self._settings.birthday_cashback_window_days,
+            promotion=await active_cashback_promotion(session, now),
         )
 
     async def _current_tier(self, session: AsyncSession, turnover: Decimal) -> LoyaltyTierRule:

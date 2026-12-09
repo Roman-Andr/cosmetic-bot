@@ -29,6 +29,7 @@ from app.schemas.loyalty import (
     BonusExpirationResponse,
     BonusTransactionPageResponse,
     BonusTransactionResponse,
+    CashbackPromotionResponse,
     CodeResponse,
     ContactStatusResponse,
     FullNameUpdateRequest,
@@ -43,6 +44,7 @@ from app.services.customer_data import InvalidPhoneError, normalize_phone
 from app.services.loyalty import (
     MINSK_TIMEZONE,
     LoyaltyService,
+    active_cashback_promotion,
     is_birthday_cashback_active,
     next_expiration,
     open_bonus_lots,
@@ -145,6 +147,15 @@ async def profile_response(
         ),
         birthday_cashback_percent=settings.birthday_cashback_percent,
         birthday_cashback_window_days=settings.birthday_cashback_window_days,
+        cashback_promotion=(
+            CashbackPromotionResponse(
+                title=promotion.title,
+                percent=promotion.percent,
+                valid_until=promotion.valid_until,
+            )
+            if (promotion := await active_cashback_promotion(session, now)) is not None
+            else None
+        ),
         bonus_lifetime_months=settings.bonus_lifetime_months,
         next_expiration=(
             BonusExpirationResponse(

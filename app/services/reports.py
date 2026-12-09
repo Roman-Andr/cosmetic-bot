@@ -14,6 +14,12 @@ from sqlalchemy.orm import selectinload
 from app.models import CashbackSource, Customer, LoyaltyAccount, Purchase
 from app.services.tier_rules import list_active_tiers
 
+CASHBACK_SOURCE_LABELS = {
+    CashbackSource.TIER: "Уровень",
+    CashbackSource.BIRTHDAY: "День рождения",
+    CashbackSource.PROMOTION: "Акция",
+}
+
 
 def workbook_bytes(workbook: Workbook) -> bytes:
     """Serialize an XLSX workbook without writing personal data to disk."""
@@ -95,11 +101,8 @@ async def purchase_report(
                 purchase.total_amount,
                 purchase.bonus_redeemed,
                 purchase.cashback_accrued,
-                (
-                    f"День рождения · {purchase.cashback_percent}%"
-                    if purchase.cashback_source is CashbackSource.BIRTHDAY
-                    else f"Уровень · {purchase.cashback_percent}%"
-                ),
+                f"{CASHBACK_SOURCE_LABELS[purchase.cashback_source]} · "
+                f"{purchase.cashback_percent}%",
                 purchase.recorded_by_telegram_id,
                 ", ".join(item.title_snapshot for item in purchase.items),
             ]

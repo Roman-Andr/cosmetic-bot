@@ -131,7 +131,7 @@ export function SaleWorkspace({ onNotice }: { onNotice: NoticeHandler }) {
           {buyer && <section className={ui("identified-customer")}>
             <span className={ui("identified-avatar")}>{buyer.customer_name.slice(0, 1).toUpperCase()}</span>
             <div className={ui("identified-copy")}><small>Клиент найден</small><strong>{buyer.customer_name}</strong><span>{buyer.customer_phone_masked} · с {formatDate(buyer.registered_at)}</span></div>
-            <dl><div><dt>Баланс</dt><dd><Money value={buyer.current_balance} /></dd></div><div><dt>Кешбэк</dt><dd>{buyer.cashback_percent}%</dd></div></dl>
+            <dl><div><dt>Баланс</dt><dd><Money value={buyer.current_balance} /></dd></div><div><dt>Кешбэк</dt><dd>{buyer.cashback_percent}%{buyer.cashback_campaign_title !== null && <small> · акция «{buyer.cashback_campaign_title}»</small>}</dd></div></dl>
           </section>}
         </div>
       </section>

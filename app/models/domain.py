@@ -58,6 +58,7 @@ class CashbackSource(StrEnum):
 
     TIER = "tier"
     BIRTHDAY = "birthday"
+    PROMOTION = "promotion"
 
 
 class BonusOperationType(StrEnum):
@@ -229,6 +230,9 @@ class Purchase(Base, CreatedAtMixin):
     )
     cashback_accrued: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     tier_minimum_turnover: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    campaign_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("promotion_campaigns.id", ondelete="RESTRICT")
+    )
 
     customer: Mapped[Customer] = relationship(back_populates="purchases")
     items: Mapped[list[PurchaseItem]] = relationship(
@@ -241,6 +245,10 @@ class Purchase(Base, CreatedAtMixin):
         CheckConstraint("bonus_redeemed >= 0", name="purchase_bonus_nonnegative"),
         CheckConstraint("cash_paid >= 0", name="purchase_cash_nonnegative"),
         CheckConstraint("cashback_accrued >= 0", name="purchase_cashback_nonnegative"),
+        CheckConstraint(
+            "(cashback_source::text = 'promotion') = (campaign_id IS NOT NULL)",
+            name="purchase_promotion_has_campaign",
+        ),
     )
 
 
@@ -267,7 +275,11 @@ class PurchaseItem(Base, CreatedAtMixin):
 
 
 class PromotionCampaign(Base, CreatedAtMixin):
-    """An owner-scheduled broadcast that may grant expiring gift bonuses to every customer."""
+    """An owner-scheduled broadcast with optional gift bonuses and/or a cashback period.
+
+    The cashback period runs from the launch until the end of ``cashback_valid_until``
+    (Minsk calendar) unless the owner stops it early (``cashback_stopped_at``).
+    """
 
     __tablename__ = "promotion_campaigns"
 
@@ -277,6 +289,9 @@ class PromotionCampaign(Base, CreatedAtMixin):
     photo_file_id: Mapped[str | None] = mapped_column(String(255))
     bonus_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     bonus_valid_until: Mapped[date | None] = mapped_column(Date)
+    cashback_percent: Mapped[Decimal | None] = mapped_column(PERCENT)
+    cashback_valid_until: Mapped[date | None] = mapped_column(Date)
+    cashback_stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     status: Mapped[CampaignStatus] = mapped_column(
         Enum(CampaignStatus, name="campaign_status", values_callable=enum_values),
@@ -293,6 +308,14 @@ class PromotionCampaign(Base, CreatedAtMixin):
         CheckConstraint(
             "bonus_amount = 0 OR bonus_valid_until IS NOT NULL",
             name="campaign_bonus_has_validity",
+        ),
+        CheckConstraint(
+            "(cashback_percent IS NULL) = (cashback_valid_until IS NULL)",
+            name="campaign_cashback_has_validity",
+        ),
+        CheckConstraint(
+            "cashback_percent IS NULL OR (cashback_percent > 0 AND cashback_percent <= 100)",
+            name="campaign_cashback_percent_range",
         ),
     )
 
